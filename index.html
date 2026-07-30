@@ -1,0 +1,439 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Economy_Hanjul 콘텐츠 이미지 생성기</title>
+<link rel="stylesheet" href="https://hangeul.pstatic.net/hangeul_static/css/maru-buri.css">
+<link href="https://fonts.googleapis.com/css2?family=Nanum+Myeongjo:wght@400;700;800&family=Playfair+Display:ital,wght@0,500;0,600;1,500&family=Black+Han+Sans&family=Noto+Sans+KR:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+  :root{ --navy:#0B1021; --gold:#D6B97C; --accent:#F2C230; }
+  *{ box-sizing:border-box; margin:0; padding:0; }
+  body{ font-family:'Noto Sans KR',sans-serif; background:#14161f; color:#eee; min-height:100vh; }
+  header{ padding:18px 24px; border-bottom:1px solid #2a2d3a; display:flex; align-items:center; gap:14px; }
+  header h1{ font-size:18px; font-weight:700; color:var(--gold); font-family:'Playfair Display','Nanum Myeongjo',serif; }
+  header span{ font-size:12px; color:#888; }
+  .tabs{ display:flex; gap:8px; padding:14px 24px 0; flex-wrap:wrap; }
+  .tab{ padding:10px 18px; border-radius:8px 8px 0 0; background:#1d2030; color:#aaa; cursor:pointer; border:1px solid #2a2d3a; border-bottom:none; font-size:14px; font-weight:500; }
+  .tab.active{ background:#252a3d; color:#fff; border-color:#3a3f55; }
+  .wrap{ display:flex; gap:24px; padding:24px; align-items:flex-start; flex-wrap:wrap; }
+  .panel{ flex:0 0 360px; background:#1d2030; border:1px solid #2a2d3a; border-radius:12px; padding:20px; }
+  .panel h2{ font-size:15px; margin-bottom:14px; color:#fff; }
+  .field{ margin-bottom:14px; }
+  .field label{ display:block; font-size:12px; color:#9aa; margin-bottom:5px; }
+  .field input[type=text], .field textarea, .field select{ width:100%; padding:9px 10px; background:#12141d; color:#fff; border:1px solid #333a52; border-radius:8px; font-size:14px; font-family:'Noto Sans KR',sans-serif; }
+  .field textarea{ resize:vertical; min-height:70px; line-height:1.6; }
+  .field input[type=range]{ width:100%; }
+  .field input[type=file]{ width:100%; font-size:12px; color:#9aa; }
+  .row2{ display:flex; gap:10px; } .row2 .field{ flex:1; }
+  .hint{ font-size:11px; color:#667; margin-top:3px; }
+  .btn{ display:inline-block; padding:11px 18px; border:none; border-radius:8px; cursor:pointer; font-size:14px; font-weight:700; }
+  .btn-dl{ background:var(--accent); color:#111; width:100%; margin-top:6px; }
+  .btn-dl:hover{ filter:brightness(1.08); }
+  .preview{ flex:1; min-width:320px; display:flex; flex-direction:column; align-items:center; gap:10px; }
+  .preview canvas{ max-width:100%; max-height:78vh; border-radius:8px; box-shadow:0 8px 40px rgba(0,0,0,.5); background:#000; }
+  .charcount{ font-size:11px; color:#778; text-align:right; }
+  .badge-ok{ color:#7c6; } .badge-over{ color:#e66; font-weight:700; }
+  .note{ font-size:12px; color:#889; line-height:1.6; margin-top:10px; border-top:1px solid #2a2d3a; padding-top:10px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Economy_Hanjul</h1><span>인스타 콘텐츠 이미지 생성기 — 사진 + 텍스트만 넣으면 완성</span>
+</header>
+
+<div class="tabs">
+  <div class="tab active" data-t="reels">① 릴스 썸네일</div>
+  <div class="tab" data-t="breaking">② 속보성 피드</div>
+  <div class="tab" data-t="cover">③ 카드뉴스 표지</div>
+  <div class="tab" data-t="step">④ STEP 카드</div>
+</div>
+
+<div class="wrap">
+  <div class="panel" id="panel"></div>
+  <div class="preview">
+    <canvas id="cv"></canvas>
+    <button class="btn btn-dl" id="dl" style="max-width:420px">PNG 다운로드</button>
+  </div>
+</div>
+
+<script>
+/* ===================== 공통 유틸 ===================== */
+const cv = document.getElementById('cv');
+const ctx = cv.getContext('2d');
+let cur = 'reels';
+const imgs = { reels:null, breaking:null, cover:null, step:null };
+
+const S = JSON.parse(localStorage.getItem('eh_state')||'{}');
+function save(){ localStorage.setItem('eh_state', JSON.stringify(S)); }
+function def(t, key, v){ if(!S[t]) S[t]={}; if(S[t][key]===undefined) S[t][key]=v; return S[t][key]; }
+
+/* STEP 고정 배경: 사용자 업로드(localStorage) > 내장 step_bg.jpg */
+(function restoreStepBg(){
+  const d = localStorage.getItem('eh_stepbg');
+  const im=new Image();
+  im.onload=()=>{ imgs.step=im; if(cur==='step')render(); };
+  im.src = d || 'step_bg.jpg';
+})();
+
+function loadFile(file, target, persistKey){
+  const r = new FileReader();
+  r.onload = e => {
+    const im = new Image();
+    im.onload = () => { imgs[target]=im; if(persistKey){ try{ localStorage.setItem(persistKey, e.target.result);}catch(err){} } render(); };
+    im.src = e.target.result;
+  };
+  r.readAsDataURL(file);
+}
+
+/* 사진 cover 크롭 + 세로 위치 조절 */
+function drawCover(img, W, H, offY){ drawCoverR(img, 0, 0, W, H, offY); }
+/* 지정 영역에만 cover 크롭 */
+function drawCoverR(img, rx, ry, rw, rh, offY){
+  if(!img){ ctx.fillStyle='#B8E3DC'; ctx.fillRect(rx,ry,rw,rh);
+    ctx.fillStyle='#5a7a74'; ctx.font='500 34px "Noto Sans KR"'; ctx.textAlign='center'; ctx.textBaseline='middle';
+    ctx.fillText('사진을 업로드하세요', rx+rw/2, ry+rh/2); return; }
+  ctx.save(); ctx.beginPath(); ctx.rect(rx,ry,rw,rh); ctx.clip();
+  const s = Math.max(rw/img.width, rh/img.height);
+  const dw = img.width*s, dh = img.height*s;
+  const dx = rx+(rw-dw)/2;
+  const dy = ry+(rh-dh) * (offY===undefined?50:offY)/100;
+  ctx.drawImage(img, dx, dy, dw, dh);
+  ctx.restore();
+}
+
+/* 글자수에 맞춰 폰트 크기 자동 축소 */
+function fitSize(text, base, maxW, font, weight, ls){
+  let size = base;
+  while(size > 20){
+    ctx.font = `${weight} ${size}px ${font}`;
+    ctx.letterSpacing = (ls||0)+'px';
+    if(ctx.measureText(text).width <= maxW) break;
+    size -= 2;
+  }
+  return size;
+}
+
+/* 외곽선 텍스트 (검은 아웃라인) */
+function outText(text, x, y, o){
+  ctx.font = `${o.weight||800} ${o.size}px ${o.font}`;
+  ctx.textAlign = o.align||'center';
+  ctx.textBaseline = 'middle';
+  ctx.letterSpacing = (o.ls||0)+'px';
+  ctx.lineJoin='round'; ctx.miterLimit=2;
+  if(o.shadow){ ctx.shadowColor='rgba(0,0,0,.55)'; ctx.shadowBlur=o.shadow; ctx.shadowOffsetY=3; }
+  if(o.strokeW){ ctx.strokeStyle=o.stroke||'#000'; ctx.lineWidth=o.strokeW; ctx.strokeText(text,x,y); }
+  ctx.shadowColor='transparent'; ctx.shadowBlur=0; ctx.shadowOffsetY=0;
+  ctx.fillStyle = o.color||'#fff';
+  ctx.fillText(text,x,y);
+  ctx.letterSpacing='0px';
+}
+
+/* 자동 줄바꿈 (수동 줄바꿈 유지 + 폭 초과 시 어절 단위) */
+function wrapLines(text, size, maxW, font, weight){
+  ctx.font = `${weight} ${size}px ${font}`;
+  const out=[];
+  for(const raw of text.split('\n')){
+    if(ctx.measureText(raw).width<=maxW || !raw.includes(' ')){ out.push(raw); continue; }
+    let line='';
+    for(const w of raw.split(' ')){
+      const t = line? line+' '+w : w;
+      if(ctx.measureText(t).width>maxW && line){ out.push(line); line=w; } else line=t;
+    }
+    if(line) out.push(line);
+  }
+  return out;
+}
+
+const FONTS = {
+  myeongjo: `'Nanum Myeongjo', serif`,
+  maruburi: `'MaruBuri', 'Nanum Myeongjo', serif`,
+  gothic:   `'Black Han Sans', sans-serif`
+};
+function fontSel(t){ return FONTS[S[t].font] || FONTS.maruburi; }
+
+/* ===================== ① 릴스 썸네일 (1080×1920) =====================
+   예시 분석: 골드옐로 #F2C230 + 검은 아웃라인(~10px), 붓글씨 계열 굵은 서체,
+   텍스트 블록 중심 세로 약 73% 지점, 가운데 정렬, 2줄 (줄당 10~14자) */
+function renderReels(){
+  const W=1080, H=1920; cv.width=W; cv.height=H;
+  const st=S.reels;
+  drawCover(imgs.reels, W, H, st.offY);
+  const font = fontSel('reels');
+  const lines = (st.text||'').split('\n').filter(l=>l.trim());
+  const base = 84, maxW = W*0.92;
+  let sizes = lines.map(l=>fitSize(l, base, maxW, font, 800, 2));
+  const size = Math.min(...(sizes.length?sizes:[base]));
+  const lh = size*1.42;
+  const cy = H * (st.posY||73) / 100;
+  const startY = cy - lh*(lines.length-1)/2;
+  lines.forEach((l,i)=>{
+    outText(l, W/2, startY+lh*i, { size, font, weight:800, color:'#F2C230',
+      strokeW:Math.round(size*0.16), stroke:'#000', shadow:8, ls:2 });
+  });
+}
+
+/* ===================== ② 속보성 피드 (1080×1350) =====================
+   실제 템플릿(속보성 피드 템플릿의 원본.png) 픽셀 측정 반영:
+   상단 0~51.9% 사진 영역(웅빈 소싱) + 상단 안내문구(6.2%)+빨간 ▼(9.3%)
+   하단 48%: 검정→#6A6868 그라데이션, 🚨 속보 헤더(59.3%),
+   흰 줄(67.6%) / 빨간 줄 #B5352C(75.7%) / 흰 테두리 박스(82.3~91.4%) 안 정리 1줄,
+   워터마크 @Economy_Hanjul(95.5%) */
+function renderBreaking(){
+  const W=1080, H=1350; cv.width=W; cv.height=H;
+  const st=S.breaking;
+  const font = fontSel('breaking');
+  const phH = H*0.5185;
+  /* 사진 영역 (민트존) */
+  drawCoverR(imgs.breaking, 0, 0, W, phH, st.offY);
+  /* 사진 위 상단 안내 문구 + 빨간 ▼ */
+  outText('자세한 내용은 캡션에서 확인 하세요.', W/2, H*0.062,
+    { size:38, font, weight:800, color:'#fff', strokeW:5, shadow:4, ls:2 });
+  ctx.fillStyle='#E03131';
+  ctx.beginPath();
+  ctx.moveTo(W/2-22, H*0.088); ctx.lineTo(W/2+22, H*0.088); ctx.lineTo(W/2, H*0.104);
+  ctx.closePath(); ctx.fill();
+  /* 하단 패널: 검정 → 회색 그라데이션 */
+  const g=ctx.createLinearGradient(0,phH,0,H);
+  g.addColorStop(0,'#050505'); g.addColorStop(0.45,'#333232'); g.addColorStop(1,'#6A6868');
+  ctx.fillStyle=g; ctx.fillRect(0,phH,W,H-phH);
+  /* 속보 헤더 */
+  outText('——— 🚨 속보 🚨 ———', W/2, H*0.593,
+    { size:42, font, weight:700, color:'#fff', ls:4 });
+  /* 1줄: 흰색 메인 / 2줄: 빨간 포인트 */
+  const maxW=W*0.9;
+  const l1=st.line1||'', l2=st.line2||'', l3=st.line3||'';
+  const s1=fitSize(l1,78,maxW,font,800,4);
+  const s2=fitSize(l2,78,maxW,font,800,4);
+  outText(l1, W/2, H*0.676, { size:s1, font, weight:800, color:'#FFFFFF', ls:4 });
+  outText(l2, W/2, H*0.757, { size:s2, font, weight:800, color:'#B5352C', ls:4 });
+  /* 흰 테두리 박스 + 3줄 */
+  const bx=W*0.094, bw=W*0.812, by=H*0.823, bh=H*0.091;
+  ctx.strokeStyle='#fff'; ctx.lineWidth=5; ctx.strokeRect(bx,by,bw,bh);
+  const s3=fitSize(l3,62,bw*0.9,font,800,2);
+  outText(l3, W/2, by+bh/2+2, { size:s3, font, weight:800, color:'#fff', ls:2 });
+  /* 워터마크 */
+  outText('@Economy_Hanjul', W/2, H*0.955,
+    { size:36, font:`'Playfair Display','Nanum Myeongjo',serif`, weight:500, color:'#9B9A99', ls:2 });
+}
+
+/* ===================== ③ 카드뉴스 표지 (1080×1350) =====================
+   예시 분석: 상단 6.5~12.5% 골드 얇은 테두리 박스 + Economy_Hanjul 골드 세리프 로고,
+   하단 ~58%부터 다크네이비 #0B1021 그라데이션, 좌측 세로 바(연회색, 라운드),
+   텍스트 2줄 좌측정렬(약 80%/87% 지점): 1줄 흰색(질문형) / 2줄 골드(핵심), 각 18자 이내 */
+function renderCover(){
+  const W=1080, H=1350; cv.width=W; cv.height=H;
+  const st=S.cover;
+  drawCover(imgs.cover, W, H, st.offY);
+  /* 하단 네이비 그라데이션 오버레이 */
+  const g=ctx.createLinearGradient(0,H*0.52,0,H*0.83);
+  g.addColorStop(0,'rgba(11,16,33,0)');
+  g.addColorStop(1,'rgba(11,16,33,'+(st.ovAlpha||0.93)+')');
+  ctx.fillStyle=g; ctx.fillRect(0,H*0.52,W,H*0.31);
+  ctx.fillStyle='rgba(11,16,33,'+(st.ovAlpha||0.93)+')'; ctx.fillRect(0,H*0.83,W,H*0.17);
+  /* 상단 로고 박스 */
+  const bw=470, bh=86, bx=(W-bw)/2, by=H*0.063;
+  ctx.strokeStyle='rgba(201,164,95,.85)'; ctx.lineWidth=3; ctx.strokeRect(bx,by,bw,bh);
+  ctx.fillStyle='rgba(11,16,33,.25)'; ctx.fillRect(bx,by,bw,bh);
+  outText('Economy_Hanjul', W/2, by+bh/2+2, { size:44, font:`'Playfair Display','Nanum Myeongjo',serif`, weight:500, color:'#D6B97C', ls:2 });
+  /* 시리즈 표기 */
+  if(st.series && st.series.trim())
+    outText(st.series.trim(), W-70, by+bh/2+2, { size:34, font:`'Playfair Display',serif`, weight:500, color:'#D6B97C', align:'right' });
+  /* 세로 바 + 텍스트 2줄 */
+  const font = fontSel('cover');
+  const l1=st.line1||'', l2=st.line2||'';
+  const maxW=W*0.84;
+  const s1=fitSize(l1,58,maxW,font,800), s2=fitSize(l2,58,maxW,font,800);
+  const y1=H*0.805, y2=H*0.873;
+  const barTop=y1-s1*0.72, barBot=y2+s2*0.72;
+  ctx.fillStyle='#D9D9D9';
+  roundRect(64, barTop, 13, barBot-barTop, 6); ctx.fill();
+  outText(l1, 108, y1, { size:s1, font, weight:800, color:'#FFFFFF', align:'left', shadow:4, ls:1 });
+  outText(l2, 108, y2, { size:s2, font, weight:800, color:'#E3C27E', align:'left', shadow:4, ls:1 });
+}
+function roundRect(x,y,w,h,r){ ctx.beginPath(); ctx.moveTo(x+r,y); ctx.arcTo(x+w,y,x+w,y+h,r); ctx.arcTo(x+w,y+h,x,y+h,r); ctx.arcTo(x,y+h,x,y,r); ctx.arcTo(x,y,x+w,y,r); ctx.closePath(); }
+
+/* ===================== ④ STEP 카드 (1080×1350) =====================
+   예시 분석: 신문 시세표 배경(고정, localStorage 재사용) + 블랙 오버레이 75~80%,
+   상단 8.3% "STEP N" 골드 세리프(자간 넓게) → 13.5% 제목 흰색+검은 아웃라인(17자 이내),
+   본문: STEP1 인용구 가운데 / STEP2~5 임팩트 1줄 + ①②③④ 좌측 정렬,
+   하단 95.7% "@Economy_Hanjul" 골드 워터마크, STEP5 옵션 "다음 피드에서 이어집니다 👉" */
+function renderStep(){
+  const W=1080, H=1350; cv.width=W; cv.height=H;
+  const st=S.step;
+  drawCover(imgs.step, W, H, 50);
+  ctx.fillStyle='rgba(0,0,0,'+(st.ovAlpha!==undefined?st.ovAlpha:0.5)+')';
+  ctx.fillRect(0,0,W,H);
+  const font = fontSel('step');
+  /* STEP N */
+  outText('STEP '+(st.num||1), W/2, H*0.083, { size:60, font:`'Playfair Display',serif`, weight:600, color:'#C9A45F', ls:10, shadow:4 });
+  /* 제목 */
+  const tSize=fitSize(st.title||'', 64, W*0.9, font, 800, 1);
+  outText(st.title||'', W/2, H*0.138, { size:tSize, font, weight:800, color:'#fff', strokeW:Math.round(tSize*0.13), shadow:5, ls:1 });
+  /* 본문 */
+  const quoteMode = st.mode==='quote';
+  const bodyRaw = st.body||'';
+  const bSizeBase = quoteMode? 52 : 50;
+  const maxW = W*0.86;
+  let lines=[];
+  for(const l of bodyRaw.split('\n')) lines.push(l);
+  /* 각 줄 크기 맞춤: 전체 공통 크기로 통일 */
+  let size=bSizeBase;
+  for(const l of lines){ if(l.trim()) size=Math.min(size, fitSize(l, bSizeBase, maxW, font, 700)); }
+  const lh=size*2.0;
+  const contHas = st.cont;
+  const topY=H*0.27, botY=(contHas? H*0.84 : H*0.90);
+  const blockH=lh*(lines.length-1);
+  let startY = quoteMode? (topY+botY)/2 - blockH/2 : topY;
+  if(startY+blockH>botY) startY=Math.max(topY, botY-blockH);
+  lines.forEach((l,i)=>{
+    if(!l.trim()) return;
+    outText(l, quoteMode? W/2 : W*0.08, startY+lh*i,
+      { size, font, weight:700, color:'#fff', strokeW:Math.round(size*0.11), shadow:4,
+        align: quoteMode?'center':'left' });
+  });
+  /* 이어지기 문구 */
+  if(contHas)
+    outText('다음 피드에서 이어집니다 👉', W/2, H*0.895, { size:46, font, weight:800, color:'#E0B95C', strokeW:5, shadow:4 });
+  /* 워터마크 (내장 배경에 이미 포함 → 기본 꺼짐, 다른 배경 쓸 때만 켜기) */
+  if(st.wm)
+    outText('@Economy_Hanjul', W/2, H*0.957, { size:38, font:`italic 'Playfair Display','Nanum Myeongjo',serif`, weight:500, color:'#B99B5F', ls:2 });
+}
+
+/* ===================== UI 구성 ===================== */
+const UI = {
+reels: () => `
+  <h2>① 릴스 썸네일 (1080×1920)</h2>
+  <div class="field"><label>배경 사진 (웅빈 소싱)</label><input type="file" accept="image/*" id="f_img"></div>
+  <div class="field"><label>사진 세로 위치</label><input type="range" id="f_offY" min="0" max="100" value="${S.reels.offY}"></div>
+  <div class="field"><label>텍스트 (2줄 권장, 줄당 10~14자)</label>
+    <textarea id="f_text" rows="2">${S.reels.text}</textarea>
+    <div class="charcount" id="cc"></div></div>
+  <div class="row2">
+    <div class="field"><label>텍스트 세로 위치(%)</label><input type="range" id="f_posY" min="55" max="88" value="${S.reels.posY}"></div>
+    <div class="field"><label>폰트</label><select id="f_font">
+      <option value="maruburi" ${S.reels.font==='maruburi'?'selected':''}>마루부리(붓느낌)</option>
+      <option value="myeongjo" ${S.reels.font==='myeongjo'?'selected':''}>나눔명조</option>
+      <option value="gothic" ${S.reels.font==='gothic'?'selected':''}>두꺼운 고딕</option></select></div>
+  </div>
+  <div class="note">골드옐로(#F2C230) + 검은 아웃라인 자동 적용. 줄바꿈은 Enter.</div>`,
+breaking: () => `
+  <h2>② 속보성 피드 (1080×1350)</h2>
+  <div class="field"><label>배경 실사 사진 (웅빈 소싱)</label><input type="file" accept="image/*" id="f_img"></div>
+  <div class="field"><label>사진 세로 위치</label><input type="range" id="f_offY" min="0" max="100" value="${S.breaking.offY}"></div>
+  <div class="field"><label>1줄 — 흰색 메인헤드라인 (13~16자)</label><input type="text" id="f_line1" value="${S.breaking.line1}"><div class="charcount" id="cc1"></div></div>
+  <div class="field"><label>2줄 — 빨간색 포인트 (13~16자)</label><input type="text" id="f_line2" value="${S.breaking.line2}"><div class="charcount" id="cc2"></div></div>
+  <div class="field"><label>3줄 — 박스 안 정리 1줄 (13~16자)</label><input type="text" id="f_line3" value="${S.breaking.line3}"><div class="charcount" id="cc3"></div></div>
+  <div class="field"><label>폰트</label><select id="f_font">
+      <option value="maruburi" ${S.breaking.font==='maruburi'?'selected':''}>마루부리(붓느낌)</option>
+      <option value="myeongjo" ${S.breaking.font==='myeongjo'?'selected':''}>나눔명조</option>
+      <option value="gothic" ${S.breaking.font==='gothic'?'selected':''}>두꺼운 고딕</option></select></div>
+  <div class="note">고정 템플릿 자동 적용: 상단 안내문구+▼, 사진 영역(상단 52%), 🚨 속보 헤더, 흰 테두리 박스, 워터마크. 사진만 넣으면 됩니다.</div>`,
+cover: () => `
+  <h2>③ 카드뉴스 표지 (1080×1350)</h2>
+  <div class="field"><label>배경 사진</label><input type="file" accept="image/*" id="f_img"></div>
+  <div class="field"><label>사진 세로 위치</label><input type="range" id="f_offY" min="0" max="100" value="${S.cover.offY}"></div>
+  <div class="field"><label>1줄 — 흰색 질문형 (18자 이내)</label><input type="text" id="f_line1" value="${S.cover.line1}"><div class="charcount" id="cc1"></div></div>
+  <div class="field"><label>2줄 — 골드 핵심 메시지 (18자 이내)</label><input type="text" id="f_line2" value="${S.cover.line2}"><div class="charcount" id="cc2"></div></div>
+  <div class="row2">
+    <div class="field"><label>시리즈 표기 (예: (1/2), 없으면 비움)</label><input type="text" id="f_series" value="${S.cover.series}"></div>
+    <div class="field"><label>오버레이 진하기</label><input type="range" id="f_ov" min="70" max="100" value="${Math.round((S.cover.ovAlpha)*100)}"></div>
+  </div>
+  <div class="field"><label>폰트</label><select id="f_font">
+      <option value="myeongjo" ${S.cover.font==='myeongjo'?'selected':''}>나눔명조</option>
+      <option value="maruburi" ${S.cover.font==='maruburi'?'selected':''}>마루부리(붓느낌)</option></select></div>
+  <div class="note">상단 로고 박스·하단 네이비(#0B1021) 그라데이션·세로 바 자동 적용.</div>`,
+step: () => `
+  <h2>④ STEP 카드 (1080×1350)</h2>
+  <div class="field"><label>고정 배경 — 신문 시세표 내장됨 (교체할 때만 업로드)</label><input type="file" accept="image/*" id="f_img">
+    <div class="hint">${localStorage.getItem('eh_stepbg')?'✅ 업로드한 배경 사용 중 (기본으로 되돌리려면 브라우저 데이터 삭제)':'✅ 기본 내장 배경(step_bg.jpg) 사용 중'}</div></div>
+  <div class="row2">
+    <div class="field"><label>STEP 번호</label><select id="f_num">${[1,2,3,4,5].map(n=>`<option ${S.step.num==n?'selected':''}>${n}</option>`).join('')}</select></div>
+    <div class="field"><label>본문 스타일</label><select id="f_mode">
+      <option value="quote" ${S.step.mode==='quote'?'selected':''}>인용구 (가운데, STEP1용)</option>
+      <option value="list" ${S.step.mode==='list'?'selected':''}>번호 리스트 (왼쪽)</option></select></div>
+  </div>
+  <div class="field"><label>소제목 — 질문형 (17자 이내)</label><input type="text" id="f_title" value="${S.step.title}"><div class="charcount" id="cct"></div></div>
+  <div class="field"><label>본문 (줄바꿈 그대로 반영, 리스트는 ①②③④ 직접 입력)</label>
+    <textarea id="f_body" rows="8">${S.step.body}</textarea></div>
+  <div class="row2">
+    <div class="field"><label>추가 오버레이 (내장 배경은 이미 어두움 → 0 권장)</label><input type="range" id="f_ov" min="0" max="85" value="${Math.round(S.step.ovAlpha*100)}"></div>
+    <div class="field"><label><input type="checkbox" id="f_cont" ${S.step.cont?'checked':''}> "다음 피드에서 이어집니다 👉"</label>
+      <label><input type="checkbox" id="f_wm" ${S.step.wm?'checked':''}> 워터마크 (내장 배경엔 이미 있음)</label></div>
+  </div>
+  <div class="field"><label>폰트</label><select id="f_font">
+      <option value="maruburi" ${S.step.font==='maruburi'?'selected':''}>마루부리(붓느낌)</option>
+      <option value="myeongjo" ${S.step.font==='myeongjo'?'selected':''}>나눔명조</option></select></div>`
+};
+
+/* 기본값 (예시 이미지 기반 샘플) */
+def('reels','text','요격미사일 40% 급감,\n지지율도 최저'); def('reels','posY',73); def('reels','offY',50); def('reels','font','maruburi');
+def('breaking','line1','한국은행, 기준금리 동결'); def('breaking','line2','시장 예상 뒤엎은 결정'); def('breaking','line3','대출금리 영향은 어디로'); def('breaking','offY',50); def('breaking','font','maruburi');
+def('cover','line1','경제도 계절처럼 반복된다?'); def('cover','line2','사이클 알면 기회가 보여요.'); def('cover','series',''); def('cover','ovAlpha',0.93); def('cover','offY',50); def('cover','font','myeongjo');
+def('step','num',2); def('step','mode','list'); def('step','title','확장기엔 어떻게 해야 할까?');
+def('step','body','성장의 파도를 타야 해요.\n\n① 기업 실적 개선, 소비 증가\n② 주식·성장주·기술주 수요 급증\n③ 이 시기에 위험 자산 비중 높이기\n④ 하지만 정점 신호 놓치면 안 돼요');
+def('step','ovAlpha',0); def('step','cont',false); def('step','wm',false); def('step','font','maruburi');
+save();
+
+function bind(){
+  const p = document.getElementById('panel');
+  p.innerHTML = UI[cur]();
+  const on=(id,ev,fn)=>{ const el=document.getElementById(id); if(el) el.addEventListener(ev,fn); };
+  on('f_img','change',e=>{ if(e.target.files[0]) loadFile(e.target.files[0], cur, cur==='step'?'eh_stepbg':null); });
+  on('f_offY','input',e=>{ S[cur].offY=+e.target.value; save(); render(); });
+  on('f_posY','input',e=>{ S[cur].posY=+e.target.value; save(); render(); });
+  on('f_text','input',e=>{ S[cur].text=e.target.value; save(); render(); count(); });
+  ['line1','line2','line3'].forEach(k=>on('f_'+k,'input',e=>{ S[cur][k]=e.target.value; save(); render(); count(); }));
+  on('f_series','input',e=>{ S[cur].series=e.target.value; save(); render(); });
+  on('f_ov','input',e=>{ S[cur].ovAlpha=+e.target.value/100; save(); render(); });
+  on('f_font','change',e=>{ S[cur].font=e.target.value; save(); render(); });
+  on('f_num','change',e=>{ S[cur].num=+e.target.value; save(); render(); });
+  on('f_mode','change',e=>{ S[cur].mode=e.target.value; save(); render(); });
+  on('f_title','input',e=>{ S[cur].title=e.target.value; save(); render(); count(); });
+  on('f_body','input',e=>{ S[cur].body=e.target.value; save(); render(); });
+  on('f_cont','change',e=>{ S[cur].cont=e.target.checked; save(); render(); });
+  on('f_wm','change',e=>{ S[cur].wm=e.target.checked; save(); render(); });
+  count();
+}
+function count(){
+  const set=(id,txt,lim)=>{ const el=document.getElementById(id); if(!el) return;
+    const n=(txt||'').replace(/\n/g,'').length;
+    el.innerHTML=`<span class="${n<=lim?'badge-ok':'badge-over'}">${n}자 / 권장 ${lim}자</span>`; };
+  if(cur==='reels'){ const ls=(S.reels.text||'').split('\n'); set('cc', ls.map(l=>l.length).join('+')+'', 28);
+    const el=document.getElementById('cc'); if(el) el.innerHTML=ls.map((l,i)=>`<span class="${l.length<=14?'badge-ok':'badge-over'}">${i+1}줄 ${l.length}자</span>`).join(' · ')+' (줄당 10~14자)'; }
+  if(cur==='breaking'){ set('cc1',S.breaking.line1,16); set('cc2',S.breaking.line2,16); set('cc3',S.breaking.line3,16); }
+  if(cur==='cover'){ set('cc1',S.cover.line1,18); set('cc2',S.cover.line2,18); }
+  if(cur==='step'){ set('cct',S.step.title,17); }
+}
+
+function render(){
+  ({reels:renderReels, breaking:renderBreaking, cover:renderCover, step:renderStep})[cur]();
+}
+
+document.querySelectorAll('.tab').forEach(t=>t.addEventListener('click',()=>{
+  document.querySelectorAll('.tab').forEach(x=>x.classList.remove('active'));
+  t.classList.add('active'); cur=t.dataset.t; bind(); render();
+}));
+
+document.getElementById('dl').addEventListener('click',()=>{
+  render();
+  cv.toBlob(b=>{
+    const a=document.createElement('a');
+    const names={reels:'릴스썸네일',breaking:'속보성피드',cover:'카드뉴스표지',step:'STEP'+(S.step.num||1)};
+    a.download=`EH_${names[cur]}_${new Date().toISOString().slice(0,10)}.png`;
+    a.href=URL.createObjectURL(b); a.click();
+  },'image/png');
+});
+
+/* 폰트 로드 후 렌더 */
+bind();
+Promise.all([
+  document.fonts.load('800 60px "Nanum Myeongjo"'),
+  document.fonts.load('700 60px MaruBuri'),
+  document.fonts.load('600 60px "Playfair Display"'),
+  document.fonts.load('400 60px "Black Han Sans"')
+]).then(()=>render()).catch(()=>render());
+setTimeout(render, 1200); /* 폰트 늦게 로드될 경우 재렌더 */
+</script>
+</body>
+</html>
